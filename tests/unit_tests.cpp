@@ -231,17 +231,17 @@ int main()
         RepositoryMetadata invalid_metadata;
 
         assert(!parse_repository_metadata_json(
-            R"([21, 2, [[[0, "metadata_slice"], [2, [37, 1, [[-1, [], 10, 20]], 1800000000]]]]]])",
+            R"([21, 2, [[[0, "metadata_slice"], [2, [37, 1, [[[-1, [], 10, 20]], 1800000000]]]]]])",
             invalid_metadata, metadata_error));
         assert(metadata_error.find("negative update index") != std::string::npos);
 
         assert(!parse_repository_metadata_json(
-            R"([21, 2, [[[0, "metadata_slice"], [2, [37, 1, [[0, [], 30, 20]], 1800000000]]]]]])",
+            R"([21, 2, [[[0, "metadata_slice"], [2, [37, 1, [[[0, [], 30, 20]], 1800000000]]]]]])",
             invalid_metadata, metadata_error));
         assert(metadata_error.find("invalid update time range") != std::string::npos);
 
         assert(parse_repository_metadata_json(
-            R"([21, 2, [[[0, "metadata_slice"], [2, [37, 1, [[0, [], 10, 20]], 1800000000]]]]]])",
+            R"([21, 2, [[[0, "metadata_slice"], [2, [37, 1, [[[0, [], 10, 20]], 1800000000]]]]]])",
             invalid_metadata, metadata_error));
         assert(invalid_metadata.updates.size() == 1);
     }
