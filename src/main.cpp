@@ -520,10 +520,12 @@ bool reload_store(Runtime& runtime, std::string& error)
     return true;
 }
 
-// Builds counts.bin/tag_lookup.bin when they are missing (upgrade from 0.7.x)
-// or when force is set. Runs off the API thread so startup stays immediate;
-// /hyd/tag_counts answers 503 until this finishes.
-void build_tag_metadata_if_needed(Runtime& runtime, bool force)
+// Builds counts.bin/tag_lookup.bin (and the reverse postings index when
+// enabled) when they are missing, for example after an upgrade from 0.7.x or
+// a crash between a compaction writing the manifest and its derived files.
+// Runs off the API thread so startup stays immediate; /hyd/tag_counts answers
+// 503 until this finishes.
+void build_tag_metadata_if_needed(Runtime& runtime)
 {
     if (!runtime.config.get_bool("tag_counts_enabled", true))
     {
@@ -541,7 +543,7 @@ void build_tag_metadata_if_needed(Runtime& runtime, bool force)
     {
         return;
     }
-    if (!force && store->has_tag_counts() && (!hashes_enabled || store->has_tag_hashes()))
+    if (store->has_tag_counts() && (!hashes_enabled || store->has_tag_hashes()))
     {
         return;
     }
@@ -572,22 +574,6 @@ void build_tag_metadata_if_needed(Runtime& runtime, bool force)
     }
 }
 
-// Applies the pending delta journal to the base counts in the background. It
-// can be slow on a large delta (it verifies base membership per affected
-// hash), so it must never run on the request path or before the API starts.
-void refresh_count_overlay(Runtime& runtime)
-{
-    std::shared_ptr<const hyd::TagSource> store;
-    {
-        std::lock_guard<std::mutex> lock(runtime.store_mutex);
-        store = runtime.store;
-    }
-    if (store)
-    {
-        store->compute_count_overlay();
-    }
-}
-
 void run_sync(Runtime& runtime, bool& stopped, std::string& error)
 {
     hyd::SyncCallbacks callbacks;
@@ -606,7 +592,6 @@ void run_sync(Runtime& runtime, bool& stopped, std::string& error)
             static_cast<unsigned long long>(runtime.store->total_mapping_count()),
             static_cast<unsigned long long>(runtime.store->total_tag_count()),
             static_cast<unsigned long long>(runtime.store->delta_record_count()));
-        refresh_count_overlay(runtime);
     };
 
     if (!hyd::sync_repository(runtime.config, callbacks, stopped, error))
@@ -1017,7 +1002,7 @@ int main(int argc, char** argv)
             hyd::HttpClient::global_cleanup();
             return 1;
         }
-        build_tag_metadata_if_needed(runtime, false);
+        build_tag_metadata_if_needed(runtime);
         if (stopped)
         {
             HYD_LOGF(info, "sync stopped");
@@ -1057,8 +1042,7 @@ int main(int argc, char** argv)
         // No sync thread will run compaction, so a one-shot metadata build is
         // safe to do in parallel with serving requests.
         tag_thread = std::thread([&runtime] {
-            build_tag_metadata_if_needed(runtime, false);
-            refresh_count_overlay(runtime);
+            build_tag_metadata_if_needed(runtime);
         });
     }
 
@@ -1123,10 +1107,9 @@ int main(int argc, char** argv)
             const bool sync_on_start = runtime.config.get_bool("sync_on_start", true);
             runtime.handlers->set_next_check_at(0);
 
-            // Upgrade path, and the explicit refresh knob. Doing this on the
-            // sync thread means it can never race with compaction.
-            build_tag_metadata_if_needed(runtime, false);
-            refresh_count_overlay(runtime);
+            // Upgrade path. Doing this on the sync thread means it can never
+            // race with compaction.
+            build_tag_metadata_if_needed(runtime);
 
             if (sync_on_start || !runtime.sync_state.built)
             {
@@ -1136,10 +1119,6 @@ int main(int argc, char** argv)
                 if (!sync_error.empty())
                 {
                     HYD_LOGF(error, "sync failed: %s", sync_error.c_str());
-                }
-                if (runtime.config.get_bool("tag_counts_rebuild_after_sync", false))
-                {
-                    build_tag_metadata_if_needed(runtime, true);
                 }
             }
             run_repairs();
@@ -1166,10 +1145,6 @@ int main(int argc, char** argv)
                 if (!sync_error.empty())
                 {
                     HYD_LOGF(error, "sync failed: %s", sync_error.c_str());
-                }
-                if (runtime.config.get_bool("tag_counts_rebuild_after_sync", false))
-                {
-                    build_tag_metadata_if_needed(runtime, true);
                 }
                 run_repairs();
             }

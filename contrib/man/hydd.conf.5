@@ -123,12 +123,9 @@ Default true. This writes
 (4 bytes per defined tag id) and
 .I store/tag_lookup.bin
 (8 bytes per defined tag id), roughly 660 MB at 55 million tags. Counts are
-exact storage-tag mapping counts, include the pending delta journal, and do not
-expand siblings or parents.
-.TP
-.B tag_counts_rebuild_after_sync
-Recount every partition after each sync instead of applying the delta journal
-in memory. Default false; it is rarely needed.
+exact storage-tag mapping counts, do not expand siblings or parents, and are
+rebuilt only when a compaction merges the pending delta journal (or on the
+initial build), so they are an estimate that may lag the journal.
 .TP
 .B tag_hashes_enabled
 Build and serve the reverse tag index used by

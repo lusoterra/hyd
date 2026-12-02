@@ -60,9 +60,10 @@ public:
     // seen (or has deleted). Accepts SHA-256, SHA-1, and MD5 hash bytes.
     TagQueryResult lookup(std::span<const std::uint8_t> hash) const override;
 
-    // Current mapping count for an exact storage tag name, including the
-    // pending delta. Returns nullopt when the tag is not defined or when the
-    // derived count files have not been built.
+    // Current mapping count for an exact storage tag name, as of the last
+    // compaction (the pending delta journal is not applied). Returns nullopt
+    // when the tag is not defined or when the derived count files have not
+    // been built.
     std::optional<std::uint64_t> tag_count(std::string_view tag) const override;
     bool has_tag_counts() const override;
     std::int64_t tag_counts_built_at() const override;
@@ -70,8 +71,6 @@ public:
     std::uint64_t tag_counts_size_bytes() const override;
     std::uint64_t tag_counts_data_bytes() const override;
     std::uint64_t tag_counts_lookup_bytes() const override;
-    bool tag_counts_delta_applied() const override;
-    void compute_count_overlay() const override;
 
     bool has_tag_hashes() const override;
     std::int64_t tag_hashes_built_at() const override;

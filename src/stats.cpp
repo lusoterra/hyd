@@ -580,9 +580,11 @@ std::string render_stats(const nlohmann::json& health, const nlohmann::json* api
                         {
                             value += ", " + count_short(tags) + " tags";
                         }
-                        value += iterator->value("delta_applied", false)
-                            ? ", delta applied"
-                            : ", delta pending";
+                        if (const auto as_of = get_i64(*iterator, "as_of");
+                            as_of && *as_of > 0)
+                        {
+                            value += ", as of " + utc_time(*as_of);
+                        }
                     }
                 }
             }

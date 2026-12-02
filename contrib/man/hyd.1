@@ -80,8 +80,9 @@ this daemon keeps polling regularly. A delay in either moves the real
 application time.
 .TP
 .BI "hyd counts " TAG ...
-Ask the running API for the exact current mapping count of each storage tag.
-One line of the form
+Ask the running API for the mapping count of each storage tag, as of the last
+compaction (an estimate that may lag the pending delta journal). One line of
+the form
 .IR "TAG<TAB>COUNT"
 is printed per tag. A tag that is not defined in the repository is reported
 as unknown. This requires

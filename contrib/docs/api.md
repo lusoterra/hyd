@@ -109,9 +109,10 @@ Fields:
   `mappings`, `percent`, `bytes_percent`, `started_at`, `updated_at`,
   `elapsed_seconds`, `phase_elapsed_seconds`, `eta_seconds`.
 - `features` - `seeding.enabled`;
-  `tag_counts.{enabled,ready,delta_applied,defined_tags,bytes,counts_bytes,
-  lookup_bytes,as_of}` where `bytes` is `counts.bin` plus `tag_lookup.bin`;
-  `tag_hashes.{enabled,ready,bytes,postings_bytes,hash_index_bytes,as_of}`
+  `tag_counts.{enabled,ready,defined_tags,bytes,counts_bytes,
+  lookup_bytes,as_of}` where `bytes` is `counts.bin` plus `tag_lookup.bin`
+  and `as_of` is the last time the counts were rebuilt (compaction or initial
+  build); `tag_hashes.{enabled,ready,bytes,postings_bytes,hash_index_bytes,as_of}`
   where `bytes` is `tag_postings.bin` plus `hash_index.bin`. No keys, hashes,
   or tags are exposed.
 
@@ -312,7 +313,8 @@ Only known, non-deleted hashes are mapped. Unsupported hash types return `400`.
 
 ## GET/POST /hyd/tag_counts
 
-Authenticated extension. Exact current mapping count for each storage tag.
+Authenticated extension. Mapping count for each storage tag, as of the last
+compaction (an estimate that may lag the pending delta journal).
 Requires `tag_counts_enabled = true` (the default).
 
 Parameters:
@@ -341,11 +343,13 @@ curl -s -H "Content-Type: application/json" \
 }
 ```
 
-Counts are base counts plus the pending delta journal, so they are exact for the
-running store. No sibling or parent expansion is applied. `as_of` is when the
-base counts file was written; `last_sync_at` is `null` before the first sync.
-Undefined tags are listed in `unknown`. A disabled feature returns `404`, a
-store still building counts returns `503`.
+Counts are as of the last time the counts file was written, which happens when
+compaction merges the pending delta journal (or on the initial build), not on
+every sync, so they are an estimate that may lag the running store. No sibling
+or parent expansion is applied. `as_of` is when the counts file was written;
+`last_sync_at` is `null` before the first sync. Undefined tags are listed in
+`unknown`. A disabled feature returns `404`, a store still building counts
+returns `503`.
 
 ## GET/POST /hyd/tag_hashes
 

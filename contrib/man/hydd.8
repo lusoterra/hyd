@@ -201,11 +201,9 @@ to run the same check explicitly.
 Build and serve the derived tag counts used by
 .BR /hyd/tag_counts .
 Default true. This adds about 4 bytes per defined tag plus 8 bytes per tag for
-the name index (roughly 660 MB at 55 million tags).
-.TP
-.B tag_counts_rebuild_after_sync
-Force a full tag-count rebuild after every sync. Default false; the pending
-delta journal is normally applied in memory, so no rescans are needed.
+the name index (roughly 660 MB at 55 million tags). Counts are rebuilt only
+when a compaction merges the pending delta journal (or on the initial build),
+so they are an estimate that may lag the journal.
 .TP
 .B tag_hashes_enabled
 Build and serve the reverse tag index used by

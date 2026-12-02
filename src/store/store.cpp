@@ -6,13 +6,11 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <mutex>
 #include <unordered_set>
 
 namespace hyd {
@@ -181,202 +179,8 @@ struct Store::Impl
     const std::uint8_t* hash_index_entries = nullptr;
     std::uint64_t hash_index_count = 0;
 
-    // Pending-delta adjustments to the base counts (tag id -> -N..+N).
-    std::unordered_map<std::uint32_t, std::int32_t> count_overlay;
-    mutable std::mutex overlay_mutex;
-    bool overlay_ready = false;
-    bool overlay_computing = false;
-
     std::unordered_map<std::uint32_t, std::uint32_t> siblings;
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> parents;
-
-    const PartitionFiles* find_partition_with_hash(std::uint32_t hash_id) const
-    {
-        for (const auto& files : partitions)
-        {
-            const std::uint8_t* ids = files.map_hash_ids;
-            std::size_t low = 0;
-            std::size_t high = files.map_count;
-            while (low < high)
-            {
-                const std::size_t middle = low + (high - low) / 2;
-                if (read_u32(ids + middle * 4) < hash_id)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle;
-                }
-            }
-            if (low < files.map_count && read_u32(ids + low * 4) == hash_id)
-            {
-                return &files;
-            }
-        }
-        return nullptr;
-    }
-
-    void collect_base_tags(std::uint32_t hash_id, std::vector<std::uint32_t>& tags) const
-    {
-        tags.clear();
-        const auto* files = find_partition_with_hash(hash_id);
-        if (files == nullptr)
-        {
-            return;
-        }
-        const std::uint8_t* ids = files->map_hash_ids;
-        std::size_t low = 0;
-        std::size_t high = files->map_count;
-        while (low < high)
-        {
-            const std::size_t middle = low + (high - low) / 2;
-            if (read_u32(ids + middle * 4) < hash_id)
-            {
-                low = middle + 1;
-            }
-            else
-            {
-                high = middle;
-            }
-        }
-        if (low >= files->map_count)
-        {
-            return;
-        }
-        const std::uint64_t begin = read_u64(files->map_offsets + low * 8);
-        const std::uint64_t end = read_u64(files->map_offsets + (low + 1) * 8);
-        if (begin > end || end > files->map_tag_count)
-        {
-            return;
-        }
-        tags.reserve(static_cast<std::size_t>(end - begin));
-        for (std::uint64_t i = begin; i < end; ++i)
-        {
-            tags.push_back(read_u32(files->map_tags + i * 4));
-        }
-    }
-
-    void build_count_overlay(const DeltaData& delta,
-        std::unordered_map<std::uint32_t, std::int32_t>& overlay) const
-    {
-        overlay.clear();
-        if (count_entries == nullptr)
-        {
-            return;
-        }
-
-        auto adjust = [&overlay](std::uint32_t tag_id, std::int32_t change) {
-            overlay[tag_id] += change;
-        };
-
-        // Hashes introduced since the last compaction have no base row at
-        // all, so their additions never need a partition lookup.
-        std::unordered_set<std::uint32_t> new_hashes;
-        for (const auto& entries : delta.hashes_by_partition)
-        {
-            for (const auto& entry : entries)
-            {
-                new_hashes.insert(entry.hash_id);
-            }
-        }
-
-        // Files deleted in the delta still have their base mappings until the
-        // next compaction; the query path hides the file, so the counts must
-        // hide its tags too.
-        for (const auto hash_id : delta.deleted_files)
-        {
-            if (new_hashes.count(hash_id) != 0)
-            {
-                continue;
-            }
-            std::vector<std::uint32_t> base;
-            collect_base_tags(hash_id, base);
-            for (const auto tag_id : base)
-            {
-                adjust(tag_id, -1);
-            }
-        }
-
-        std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> deletions;
-        for (const auto key : delta.mapping_deletions)
-        {
-            deletions[static_cast<std::uint32_t>(key >> 32)].push_back(
-                static_cast<std::uint32_t>(key & 0xffffffffu));
-        }
-
-        std::unordered_set<std::uint32_t> affected;
-        for (const auto& [hash_id, tags] : delta.mapping_additions)
-        {
-            (void)tags;
-            affected.insert(hash_id);
-        }
-        for (const auto& [hash_id, tags] : deletions)
-        {
-            (void)tags;
-            affected.insert(hash_id);
-        }
-
-        for (const auto hash_id : affected)
-        {
-            if (delta.deleted_files.count(hash_id) != 0)
-            {
-                continue;
-            }
-
-            std::vector<std::uint32_t> base;
-            if (new_hashes.count(hash_id) == 0)
-            {
-                collect_base_tags(hash_id, base);
-            }
-            std::vector<std::uint32_t> final = base;
-
-            auto contains = [](const std::vector<std::uint32_t>& values, std::uint32_t value) {
-                return std::find(values.begin(), values.end(), value) != values.end();
-            };
-
-            if (const auto iterator = delta.mapping_additions.find(hash_id);
-                iterator != delta.mapping_additions.end())
-            {
-                for (const auto tag_id : iterator->second)
-                {
-                    if (!contains(final, tag_id))
-                    {
-                        final.push_back(tag_id);
-                    }
-                }
-            }
-            if (const auto iterator = deletions.find(hash_id); iterator != deletions.end())
-            {
-                for (const auto tag_id : iterator->second)
-                {
-                    final.erase(std::remove(final.begin(), final.end(), tag_id), final.end());
-                }
-            }
-
-            // Only tags touched by the delta can change their membership.
-            std::unordered_set<std::uint32_t> candidates;
-            if (const auto iterator = delta.mapping_additions.find(hash_id);
-                iterator != delta.mapping_additions.end())
-            {
-                candidates.insert(iterator->second.begin(), iterator->second.end());
-            }
-            if (const auto iterator = deletions.find(hash_id); iterator != deletions.end())
-            {
-                candidates.insert(iterator->second.begin(), iterator->second.end());
-            }
-
-            for (const auto tag_id : candidates)
-            {
-                const bool in_base = contains(base, tag_id);
-                const bool in_final = contains(final, tag_id);
-                if (in_base != in_final)
-                {
-                    adjust(tag_id, in_final ? 1 : -1);
-                }
-            }
-        }
-    }
 };
 
 Store::Store()
@@ -923,64 +727,6 @@ std::uint64_t Store::tag_counts_lookup_bytes() const
     return impl_->tag_lookup.data() != nullptr ? impl_->tag_lookup.size() : 0;
 }
 
-bool Store::tag_counts_delta_applied() const
-{
-    std::lock_guard<std::mutex> lock(impl_->overlay_mutex);
-    return impl_->overlay_ready;
-}
-
-void Store::compute_count_overlay() const
-{
-    if (impl_->count_entries == nullptr)
-    {
-        return;
-    }
-
-    if (delta_.record_count == 0)
-    {
-        std::lock_guard<std::mutex> lock(impl_->overlay_mutex);
-        impl_->overlay_ready = true;
-        return;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(impl_->overlay_mutex);
-        if (impl_->overlay_ready || impl_->overlay_computing)
-        {
-            return;
-        }
-        impl_->overlay_computing = true;
-    }
-
-    HYD_LOGF(info, "tag counts: applying the pending delta (%zu hashes affected, %zu records)",
-        delta_.mapping_additions.size(), delta_.record_count);
-
-    const auto started = std::chrono::steady_clock::now();
-    std::unordered_map<std::uint32_t, std::int32_t> overlay;
-    impl_->build_count_overlay(delta_, overlay);
-
-    std::size_t changed = 0;
-    for (const auto& [tag_id, change] : overlay)
-    {
-        (void)tag_id;
-        if (change != 0)
-        {
-            ++changed;
-        }
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(impl_->overlay_mutex);
-        impl_->count_overlay = std::move(overlay);
-        impl_->overlay_ready = true;
-        impl_->overlay_computing = false;
-    }
-
-    HYD_LOGF(info, "tag counts: delta overlay ready in %.1fs (%zu tags changed)",
-        std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - started).count(), changed);
-}
-
 std::int64_t Store::tag_hashes_built_at() const
 {
     return impl_->postings_built_at;
@@ -1065,21 +811,16 @@ std::optional<std::uint64_t> Store::tag_count(std::string_view tag) const
         return std::nullopt;
     }
 
-    std::int64_t count = 0;
-    if (static_cast<std::size_t>(*tag_id) < impl_->count_len)
+    // Counts reflect the base store as of the last compaction. The pending
+    // delta journal is intentionally not applied: counts are an estimate that
+    // is rebuilt when compaction merges the deltas, never on the request path.
+    if (static_cast<std::size_t>(*tag_id) >= impl_->count_len)
     {
-        count = read_u32(impl_->count_entries + static_cast<std::size_t>(*tag_id) * 4);
-    }
-    {
-        std::lock_guard<std::mutex> lock(impl_->overlay_mutex);
-        if (const auto iterator = impl_->count_overlay.find(*tag_id);
-            iterator != impl_->count_overlay.end())
-        {
-            count += iterator->second;
-        }
+        return std::nullopt;
     }
 
-    return static_cast<std::uint64_t>(std::max<std::int64_t>(0, count));
+    return static_cast<std::uint64_t>(
+        read_u32(impl_->count_entries + static_cast<std::size_t>(*tag_id) * 4));
 }
 
 bool Store::has_tag_hashes() const

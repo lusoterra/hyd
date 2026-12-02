@@ -1574,7 +1574,6 @@ nlohmann::json ApiHandlers::health_json() const
             { "counts_bytes", store ? store->tag_counts_data_bytes() : 0 },
             { "lookup_bytes", store ? store->tag_counts_lookup_bytes() : 0 },
             { "as_of", store ? store->tag_counts_built_at() : 0 },
-            { "delta_applied", store && store->tag_counts_delta_applied() },
         };
         features["tag_hashes"] = {
             { "enabled", config_.get_bool("tag_hashes_enabled", false) },

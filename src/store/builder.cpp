@@ -3948,10 +3948,10 @@ bool compact_store(const Config& config, const SyncCallbacks& callbacks, SyncSta
 
     if (tag_counts_enabled)
     {
-        // Counts are written after the manifest: if we crash in between, the
-        // old counts plus the still-present delta journal still produce the
-        // right answer, because the delta overlay in Store::open is
-        // idempotent.
+        // Counts are written after the manifest. If a crash lands in between,
+        // Store::open ignores the stale counts (generation mismatch) and the
+        // next start rebuilds them from the freshly merged base. The delta
+        // journal is removed only after every derived file is durable.
         if (!write_tag_counts(store_dir / "counts.bin", tag_counts, manifest.generation, now_unix(), error))
         {
             return false;

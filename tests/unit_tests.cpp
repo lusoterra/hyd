@@ -400,7 +400,6 @@ int main()
                     { "lookup_bytes", 461373440 },
                     { "defined_tags", 54975491 },
                     { "as_of", now - 100 },
-                    { "delta_applied", true },
                 } },
                 { "tag_hashes", {
                     { "enabled", true },
@@ -426,7 +425,7 @@ int main()
         assert(stats.find("Delta size") != std::string::npos);
         assert(stats.find("179.00 MiB / 512.00 MiB (35%)") != std::string::npos);
         assert(stats.find("Compacted") != std::string::npos);
-        assert(stats.find("ready, 660.00 MiB, 54.98M tags, delta applied") != std::string::npos);
+        assert(stats.find("ready, 660.00 MiB, 54.98M tags, as of ") != std::string::npos);
         assert(stats.find("ready, 18.00 GiB") != std::string::npos);
         assert(stats.find("expected applied assumes") == std::string::npos);
         assert(stats.find("counts.bin") != std::string::npos);
